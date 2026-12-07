@@ -13,6 +13,46 @@ secretprobe 用三种互补的检测器在你文件中找出疑似泄露的凭�
 - **置信档位** `High` / `Medium` / `Low`——取决于检测器能多大程度确认"这是什么"。
 - **text / JSON / CSV** 输出;26MB / 500 文件目录在 18 核上约 0.3 秒扫完。
 
+## 构建
+
+```bash
+cargo build --release
+# 二进制: target/release/secretprobe
+```
+
+需要 stable Rust 工具链。唯一依赖是 `regex`;弱口令字典编译期内嵌,无需任何配置。
+
+## 使用
+
+```bash
+secretprobe -top 10 -ext go,py,js .     # 扫描目录,报告前 10 条
+secretprobe -list-rules                  # 查看全部规则 + 字典说明
+secretprobe -dict rockyou.txt .          # 附加外部字典(如 rockyou)
+secretprobe -csv -top 20 my-folder file1 # CSV 输出
+secretprobe -no-rules .                  # 纯熵模式
+secretprobe -h                           # 完整参数说明
+```
+
+## 输出
+
+每条结果带置信徽章(终端下为彩色):
+
+```
+High 4.880 [huggingface-access-token]: ./x.py:6 hf_abc…
+Medium 4.369 [generic-password]: ./app.py:5 password="Xk9#…"
+Low 5.056: ./misc.txt:9 MIIBVhIB…
+8 findings: High 6 / Medium 1 / Low 1
+```
+
+- **text**——置信徽章 + 熵值 + `[规则名]` + `文件:行号` + 内容。
+- **JSON**——每条含 `entropy`、`file`、`line_num`、`line`、`severity`
+  (`high`/`medium`/`low`)、`rules` 字段。
+- **CSV**——列 `entropy,file,line_num,line,severity,rules`。
+- 统计行打在 **stderr**,不污染 stdout 数据流。
+
+结果分两段:前 `-top` 条为熵排行;其后最多再追加 `-top` 条**仅规则命中**的行(按文件路径
++行号排序,与熵排行去重)。`-top 0` 时两者都为空。
+
 ## 工作原理
 
 泄露的凭据长得千差万别:有的是随机串,有的遵循厂商特定格式,有的干脆就是个弱口令。
@@ -60,46 +100,6 @@ access key ID)、`ghp_…`(GitHub classic PAT)、`glpat-…`(GitLab PAT)、
 | **High**(红) | 命中具体密钥格式规则,或字典坐实弱口令 |
 | **Medium**(黄) | 仅命中通用凭据赋值规则(类型未确认) |
 | **Low**(灰) | 仅高熵、无格式命中(可能是密钥,也可能是噪音) |
-
-## 构建
-
-```bash
-cargo build --release
-# 二进制: target/release/secretprobe
-```
-
-需要 stable Rust 工具链。唯一依赖是 `regex`;弱口令字典编译期内嵌,无需任何配置。
-
-## 使用
-
-```bash
-secretprobe -top 10 -ext go,py,js .     # 扫描目录,报告前 10 条
-secretprobe -list-rules                  # 查看全部规则 + 字典说明
-secretprobe -dict rockyou.txt .          # 附加外部字典(如 rockyou)
-secretprobe -csv -top 20 my-folder file1 # CSV 输出
-secretprobe -no-rules .                  # 纯熵模式
-secretprobe -h                           # 完整参数说明
-```
-
-## 输出
-
-每条结果带置信徽章(终端下为彩色):
-
-```
-High 4.880 [huggingface-access-token]: ./x.py:6 hf_abc…
-Medium 4.369 [generic-password]: ./app.py:5 password="Xk9#…"
-Low 5.056: ./misc.txt:9 MIIBVhIB…
-8 findings: High 6 / Medium 1 / Low 1
-```
-
-- **text**——置信徽章 + 熵值 + `[规则名]` + `文件:行号` + 内容。
-- **JSON**——每条含 `entropy`、`file`、`line_num`、`line`、`severity`
-  (`high`/`medium`/`low`)、`rules` 字段。
-- **CSV**——列 `entropy,file,line_num,line,severity,rules`。
-- 统计行打在 **stderr**,不污染 stdout 数据流。
-
-结果分两段:前 `-top` 条为熵排行;其后最多再追加 `-top` 条**仅规则命中**的行(按文件路径
-+行号排序,与熵排行去重)。`-top 0` 时两者都为空。
 
 ## 规则库
 

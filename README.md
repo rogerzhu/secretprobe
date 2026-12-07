@@ -16,6 +16,48 @@ you can triage at a glance.
   confirm *what* the secret is.
 - **text / JSON / CSV** output; a 26 MB / 500-file tree scans in ~0.3 s on 18 cores.
 
+## Build
+
+```bash
+cargo build --release
+# binary: target/release/secretprobe
+```
+
+Requires a stable Rust toolchain. The only dependency is `regex`; the weak-password
+dictionary is compiled in, so there is nothing to set up.
+
+## Usage
+
+```bash
+secretprobe -top 10 -ext go,py,js .     # scan a tree for the top 10 findings
+secretprobe -list-rules                  # show all rules + dictionary info
+secretprobe -dict rockyou.txt .          # add an external dictionary (e.g. rockyou)
+secretprobe -csv -top 20 my-folder file1 # CSV output
+secretprobe -no-rules .                  # entropy-only mode
+secretprobe -h                           # full flag reference
+```
+
+## Output
+
+Every finding carries a confidence badge (colored on a terminal):
+
+```
+High 4.880 [huggingface-access-token]: ./x.py:6 hf_abc…
+Medium 4.369 [generic-password]: ./app.py:5 password="Xk9#…"
+Low 5.056: ./misc.txt:9 MIIBVhIB…
+8 findings: High 6 / Medium 1 / Low 1
+```
+
+- **text** — confidence badge + entropy + `[rule names]` + `file:line` + content.
+- **JSON** — each finding has `entropy`, `file`, `line_num`, `line`, `severity`
+  (`high`/`medium`/`low`), and `rules`.
+- **CSV** — columns `entropy,file,line_num,line,severity,rules`.
+- The summary line goes to **stderr**, so it never pollutes the stdout data stream.
+
+Findings come in two segments: the top `-top` by entropy, then up to `-top` more
+**rule-only** hits (sorted by path + line number, deduplicated against the entropy
+ranking). `-top 0` yields nothing.
+
 ## How it works
 
 Leaked credentials rarely look alike: some are random strings, some follow a
@@ -71,48 +113,6 @@ it is, the higher the tier:
 | **High** (red) | a concrete secret format was recognized, or a weak password was confirmed |
 | **Medium** (yellow) | only a generic credential assignment matched (type unconfirmed) |
 | **Low** (gray) | high entropy only — no format recognized (could be a secret, could be noise) |
-
-## Build
-
-```bash
-cargo build --release
-# binary: target/release/secretprobe
-```
-
-Requires a stable Rust toolchain. The only dependency is `regex`; the weak-password
-dictionary is compiled in, so there is nothing to set up.
-
-## Usage
-
-```bash
-secretprobe -top 10 -ext go,py,js .     # scan a tree for the top 10 findings
-secretprobe -list-rules                  # show all rules + dictionary info
-secretprobe -dict rockyou.txt .          # add an external dictionary (e.g. rockyou)
-secretprobe -csv -top 20 my-folder file1 # CSV output
-secretprobe -no-rules .                  # entropy-only mode
-secretprobe -h                           # full flag reference
-```
-
-## Output
-
-Every finding carries a confidence badge (colored on a terminal):
-
-```
-High 4.880 [huggingface-access-token]: ./x.py:6 hf_abc…
-Medium 4.369 [generic-password]: ./app.py:5 password="Xk9#…"
-Low 5.056: ./misc.txt:9 MIIBVhIB…
-8 findings: High 6 / Medium 1 / Low 1
-```
-
-- **text** — confidence badge + entropy + `[rule names]` + `file:line` + content.
-- **JSON** — each finding has `entropy`, `file`, `line_num`, `line`, `severity`
-  (`high`/`medium`/`low`), and `rules`.
-- **CSV** — columns `entropy,file,line_num,line,severity,rules`.
-- The summary line goes to **stderr**, so it never pollutes the stdout data stream.
-
-Findings come in two segments: the top `-top` by entropy, then up to `-top` more
-**rule-only** hits (sorted by path + line number, deduplicated against the entropy
-ranking). `-top 0` yields nothing.
 
 ## Rules
 
