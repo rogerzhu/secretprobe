@@ -1,0 +1,97 @@
+name: Release
+
+# Triggered when a version tag (v*) is pushed. Builds secretprobe for every
+# supported platform natively, packages each into a tar.gz, then creates a
+# GitHub release carrying all artifacts plus a SHA-256 checksums file.
+#
+# Platform strategy — no QEMU emulation; every target builds on a matching
+# runner:
+#   aarch64-apple-darwin        macos-latest (arm64)   native
+#   x86_64-apple-darwin         macos-latest (arm64)   rustup cross-target
+#   x86_64-unknown-linux-musl   ubuntu-latest          native + musl-tools
+#   aarch64-unknown-linux-musl  ubuntu-24.04-arm       native + musl-tools
+#
+# The Docker image export that release.sh optionally produces is intentionally
+# NOT part of this workflow.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install musl tools
+        if: endsWith(matrix.target, "linux-musl")
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          triple="${{ matrix.target }}"
+          stage="dist/stage"
+          mkdir -p "$stage"
+          cp "target/$triple/release/secretprobe" "$stage/secretprobe"
+          cp README.md README.zh-CN.md LICENSE "$stage/"
+          tar -czf "dist/secretprobe-${version}-${triple}.tar.gz" \
+            -C "$stage" secretprobe README.md README.zh-CN.md LICENSE
+          rm -rf "$stage"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cd dist
+          sha256sum *.tar.gz > "secretprobe-${version}-checksums.txt"
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/*-checksums.txt
+          generate_release_notes: true
