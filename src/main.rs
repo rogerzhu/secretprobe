@@ -1235,6 +1235,31 @@ mod tests {
         let r = tk.results();
         assert_eq!(r[0].line, "aaa");
         assert_eq!(r[1].line, "zzz");
+
+        // The membership-replacement branch (items.len() == max). The cases
+        // above all fit within capacity, so they never reach the code that
+        // decides whether a newcomer evicts the current worst — that branch is
+        // the one whose outcome could otherwise depend on the order threads
+        // finished in. With capacity 1 and two same-score files, the canonical
+        // winner is the lone member whichever order they arrive in: the
+        // higher-ranked file evicts the lower-ranked one, and the lower-ranked
+        // file is rejected instead of displacing it.
+        let b_first = {
+            let tk = TopK::new(1);
+            tk.add(3.0, "b.rs", 1, "x", true);
+            tk.add(3.0, "a.rs", 1, "y", true);
+            tk.results()
+        };
+        let a_first = {
+            let tk = TopK::new(1);
+            tk.add(3.0, "a.rs", 1, "y", true);
+            tk.add(3.0, "b.rs", 1, "x", true);
+            tk.results()
+        };
+        assert_eq!(b_first.len(), 1);
+        assert_eq!(a_first.len(), 1);
+        assert_eq!(b_first[0].file, "a.rs");
+        assert_eq!(a_first[0].file, "a.rs");
     }
 
     #[test]
