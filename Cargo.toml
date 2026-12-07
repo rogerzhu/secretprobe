@@ -1,0 +1,15 @@
+[package]
+name = "secretprobe"
+version = "0.1.0"
+edition = "2021"
+description = "Fast secret & token scanner: Shannon entropy + regex rules + weak-password dictionary"
+license = "MIT"
+keywords = ["secret", "scanner", "security", "entropy", "secrets-detection"]
+categories = ["command-line-utilities", "security"]
+
+[dependencies]
+regex = "1.13.2"
+
+[profile.release]
+lto = true
+strip = true
