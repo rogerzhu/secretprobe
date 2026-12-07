@@ -214,46 +214,17 @@ struct Entropy {
     rules: Vec<&'static str>,
 }
 
-// Shannon entropy H = -sum(p * log2(p)) over character frequencies.
-// DEVIATION-free detail: the denominator is the byte length of the text
-// (Go's len(text)), not the character count — kept for parity with the
-// original, which matters only for non-ASCII text.
+// Shannon entropy H = -sum(p * log2(p)) over character frequencies. The
+// denominator is the byte length of the text (Go's len(text)), not the
+// character count — kept for parity with the original, which matters only
+// for non-ASCII text.
 //
-// The character-frequency map is reused per thread: creating a fresh map per
-// field costs a getrandom-seeded RandomState — measured at ~107ns per map
-// inside a Linux/musl container vs ~25ns on macOS — and a scan creates
-// millions of maps. clear() keeps the allocation.
-//
-// The map uses a FIXED-seed hasher (see CharCounts). The float sum below
-// iterates the map, and float addition is not associative, so the raw f64
-// result depends on iteration order. With a per-thread/per-process RandomState
-// that order jitters at the ulp level between threads and runs, which would
-// make the result sort (and top-K membership) non-deterministic. A fixed seed
-// pins the iteration order, so the same input always yields bit-identical
-// entropy. Displayed at {:.3f} the value is unchanged either way.
-thread_local! {
-    static FIELD_COUNTS: std::cell::RefCell<CharCounts> =
-        std::cell::RefCell::new(CharCounts::default());
-}
-
+// A text field and a raw-byte field run through the same counter
+// (entropy_raw): for valid-UTF-8 text the per-rune count and the byte-length
+// denominator are identical, so one thread-local frequency table serves both
+// instead of two.
 fn entropy_of(text: &str) -> f64 {
-    FIELD_COUNTS.with(|cell| {
-        let mut counts = cell.borrow_mut();
-        counts.clear();
-        for r in text.chars() {
-            *counts.entry(r).or_insert(0) += 1;
-        }
-        let total = text.len() as f64;
-        let mut h = 0.0f64;
-        for count in counts.values() {
-            let res = *count as f64 / total;
-            if res == 0.0 {
-                continue;
-            }
-            h -= res * res.log2();
-        }
-        h
-    })
+    entropy_raw(text.as_bytes())
 }
 
 /// Canonical output order for entropy findings: entropy desc, then file asc,
@@ -589,8 +560,18 @@ fn split_fields_raw(bytes: &[u8]) -> Vec<&[u8]> {
 }
 
 // Shannon entropy over raw bytes: runes are counted (invalid byte -> U+FFFD)
-// and the denominator is the original byte length (Go's len(text)).
-// Uses the same per-thread reusable, fixed-seed map as entropy_of (see there).
+// and the denominator is the original byte length (Go's len(text)). This is
+// the single entropy counter — entropy_of delegates here.
+//
+// The frequency map is reused per thread and cleared between fields, so a scan
+// does not allocate a fresh map per field. It uses a FIXED-seed hasher (see
+// CharCounts): the float sum below iterates the map, and float addition is not
+// associative, so the raw f64 result depends on iteration order. A
+// per-thread/per-process RandomState would jitter that order at the ulp level
+// between threads and runs, making the result sort (and top-K membership)
+// non-deterministic; a fixed seed pins the order, so the same input always
+// yields bit-identical entropy. Displayed at {:.3f} the value is unchanged
+// either way.
 thread_local! {
     static RAW_COUNTS: std::cell::RefCell<CharCounts> =
         std::cell::RefCell::new(CharCounts::default());
@@ -1210,6 +1191,50 @@ mod tests {
         let tk = TopK::new(5);
         tk.add(0.0, "f", 1, "zero", true);
         assert!(tk.results().is_empty());
+    }
+
+    #[test]
+    fn topk_ties_break_by_path_line_text_not_arrival() {
+        // ranks_before is a strict total order: equal entropy is broken by
+        // path, then line number, then field text — never by the order fields
+        // arrive. topk_keeps_highest only exercises distinct scores; this locks
+        // in the tie-break so top-K membership cannot depend on the order
+        // threads happened to finish in.
+        //
+        // Same entropy, different paths: "a.rs" precedes "b.rs" whichever order
+        // they are added in.
+        let forward = {
+            let tk = TopK::new(2);
+            tk.add(3.0, "b.rs", 1, "x", true);
+            tk.add(3.0, "a.rs", 1, "y", true);
+            tk.results()
+        };
+        let reversed = {
+            let tk = TopK::new(2);
+            tk.add(3.0, "a.rs", 1, "y", true);
+            tk.add(3.0, "b.rs", 1, "x", true);
+            tk.results()
+        };
+        assert_eq!(forward[0].file, "a.rs");
+        assert_eq!(forward[1].file, "b.rs");
+        assert_eq!(reversed[0].file, "a.rs");
+        assert_eq!(reversed[1].file, "b.rs");
+
+        // Same entropy and path, different lines: lower line number first.
+        let tk = TopK::new(2);
+        tk.add(3.0, "f.rs", 9, "q", true);
+        tk.add(3.0, "f.rs", 2, "p", true);
+        let r = tk.results();
+        assert_eq!(r[0].line_num, 2);
+        assert_eq!(r[1].line_num, 9);
+
+        // Same entropy, path, and line: lexicographically smaller text first.
+        let tk = TopK::new(2);
+        tk.add(3.0, "f.rs", 1, "zzz", true);
+        tk.add(3.0, "f.rs", 1, "aaa", true);
+        let r = tk.results();
+        assert_eq!(r[0].line, "aaa");
+        assert_eq!(r[1].line, "zzz");
     }
 
     #[test]

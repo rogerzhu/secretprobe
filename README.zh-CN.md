@@ -164,10 +164,10 @@ Low 5.056: ./misc.txt:9 MIIBVhIB…
 扫完,共 20 条结果(1 High / 9 Medium / 10 Low)。此规模下吞吐主要受原始 I/O 与逐行规则
 引擎支配,而非内存分配。
 
-容器内比原生慢的主因是 musl 分配器与 `HashMap` 的 getrandom 播种(实测容器内 ~107ns/次
-vs macOS ~25ns/次)。已做的优化:字符频率表改为线程级复用、Top-K 结果对象延迟到入榜时才
-构造、256KB 读缓冲。诊断:设置 `SECRETPROBE_TIMING=1`,stderr 会打印 walk/scan/post 各阶段
-耗时。
+容器内比原生慢的主因是 musl 分配器。扫描热路径已不再承担 `HashMap` 的 getrandom 播种开销:
+字符频率表是线程级复用、并改用固定种子哈希器(这同时让熵值逐位可复现),不再逐字段播种随机
+哈希器。getrandom 只剩字典加载等一次性开销。其余优化:Top-K 结果对象延迟到入榜时才构造、
+256KB 读缓冲。诊断:设置 `SECRETPROBE_TIMING=1`,stderr 会打印 walk/scan/post 各阶段耗时。
 
 ## 已知限制
 

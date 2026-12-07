@@ -180,11 +180,13 @@ Real-world scale — a full Linux kernel source checkout (~2.1 GB of source, rul
 in **~23 s** on the same machine, surfacing 20 findings (1 High / 9 Medium / 10 Low). Throughput
 here is dominated by raw I/O and the per-line rule engine rather than allocation.
 
-The container is slower than native mainly because of the musl allocator and `HashMap`
-getrandom seeding (~107 ns/insert in-container vs ~25 ns on macOS). Optimizations applied:
-thread-local character-frequency tables, lazy construction of Top-K result objects, and a
-256 KB read buffer. Diagnostics: set `SECRETPROBE_TIMING=1` to print walk/scan/post phase
-timings to stderr.
+The container is slower than native mainly because of the musl allocator. The scan hot
+path no longer pays any `HashMap` getrandom seeding: the character-frequency tables are
+thread-local and use a fixed-seed hasher (which also makes entropy bit-reproducible
+across runs), so nothing seeds a random hasher per field. getrandom now appears only in
+one-time setup such as the dictionary load. Remaining optimizations: lazy construction of
+Top-K result objects, and a 256 KB read buffer. Diagnostics: set `SECRETPROBE_TIMING=1`
+to print walk/scan/post phase timings to stderr.
 
 ## Known limitations
 
